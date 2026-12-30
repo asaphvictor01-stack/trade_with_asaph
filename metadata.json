@@ -1,0 +1,6 @@
+{
+  "name": "trade with ASAPH",
+  "description": "Responsive trading bot dashboard UI with custom bot slots, strategy builder layout, and docked session runner for trade with ASAPH.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
