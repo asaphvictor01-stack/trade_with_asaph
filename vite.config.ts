@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/trade_with_asaph/',
     plugins: [
       react(),
       tailwindcss(),
