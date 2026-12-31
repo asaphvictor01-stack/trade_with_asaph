@@ -8,7 +8,7 @@ import {
   DerivTick,
 } from '../types/trading';
 
-export const DERIV_APP_ID = '35nQCCIfUAmvhD7gGTFaw';
+export const DERIV_APP_ID = '1089';
 export const DERIV_WS_URL = `wss://ws.derivws.com/websockets/v3?app_id=${DERIV_APP_ID}`;
 
 export function getDerivOAuthUrl(): string {
