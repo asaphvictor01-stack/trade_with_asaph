@@ -181,6 +181,8 @@ export default function App() {
   const [botSlots, setBotSlots] = useState<BotSlot[]>(loadInitialSlots);
   const [activeBotId, setActiveBotId] = useState<string | null>(initialPrefs.activeBotId);
   const [isRunning, setIsRunning] = useState(false);
+  const [runnerReady, setRunnerReady] = useState(false);
+  const [runnerDockVisible, setRunnerDockVisible] = useState(false);
 
   const [runnerTab, setRunnerTab] = useState<RunnerPanelTab>('summary');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -568,15 +570,28 @@ export default function App() {
     [botSlots]
   );
 
+  const handleSelectTab = useCallback(
+    (tab: NavTabId) => {
+      setActiveTab(tab);
+      if (tab === 'dcircles' && activeBotId && runnerReady) {
+        setRunnerDockVisible(true);
+      }
+    },
+    [activeBotId, runnerReady]
+  );
+
   const handleLoadBot = useCallback(
     (slot: BotSlot) => {
       setActiveBotId(slot.id);
       setIsRunning(false);
+      setRunnerReady(false);
+      setRunnerDockVisible(false);
       if (slot.config.market) {
         setActiveSymbol(slot.config.market);
       }
+      setActiveTab('bot-builder');
       addJournalEntry(
-        `Loaded ${slot.title} (${slot.code}) — ${slot.config.market} · ${slot.config.condition} · stake ${slot.config.stake.toFixed(2)}.`,
+        `Opened ${slot.title} (${slot.code}) in Bot Builder to configure stake, martingale, and limits before running.`,
         'action'
       );
     },
@@ -629,8 +644,10 @@ export default function App() {
       setActiveBotId(slotId);
       setActiveSymbol(config.market);
       setIsRunning(false);
+      setRunnerReady(true);
+      setRunnerDockVisible(true);
       addJournalEntry(
-        `Loaded ${title} into runner (${config.market} · ${config.condition} · stake ${config.stake.toFixed(2)}).`,
+        `Loaded ${title} into runner (${config.market} · ${config.condition} · stake ${config.stake.toFixed(2)}). Run dock is ready.`,
         'action'
       );
     },
@@ -648,6 +665,7 @@ export default function App() {
     }
 
     if (!activeBot) {
+      setRunnerDockVisible(true);
       setRunnerTab('journal');
       setDrawerOpen(true);
       addJournalEntry(
@@ -696,16 +714,20 @@ export default function App() {
     <div className="min-h-screen bg-[#090f1c] text-slate-100 flex flex-col">
       <TopBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
         onOpenAuthModal={(mode) => setAuthModalMode(mode)}
         wsStatus={wsStatus}
         account={account}
       />
 
-      {/* Main Content Viewport with bottom clearance for docked RunnerBar */}
+      {/* Main Content Viewport with bottom clearance only when RunnerDock is visible */}
       <main
         className={`flex-1 transition-[padding] duration-150 ${
-          drawerOpen ? 'pb-[460px] xl:pb-[340px]' : 'pb-[240px] sm:pb-[190px] xl:pb-[88px]'
+          runnerDockVisible && activeBot
+            ? drawerOpen
+              ? 'pb-[460px] xl:pb-[340px]'
+              : 'pb-[240px] sm:pb-[190px] xl:pb-[88px]'
+            : 'pb-10'
         }`}
       >
         {activeTab === 'free-bots' && (
@@ -729,7 +751,7 @@ export default function App() {
           <DashboardView
             activeBot={activeBot}
             stats={stats}
-            onNavigate={setActiveTab}
+            onNavigate={handleSelectTab}
             onOpenConnect={() => setAuthModalMode('connect')}
             wsStatus={wsStatus}
             account={account}
@@ -748,6 +770,8 @@ export default function App() {
             activeSymbol={activeSymbol}
             onSelectSymbol={setActiveSymbol}
             currentTick={latestTick}
+            isRunnerReady={runnerReady}
+            onOpenDCircles={() => handleSelectTab('dcircles')}
           />
         )}
 
@@ -769,6 +793,9 @@ export default function App() {
             history={tickHistory}
             wsStatus={wsStatus}
             direction={direction}
+            canShowRunnerDock={Boolean(activeBot && runnerReady)}
+            runnerDockVisible={runnerDockVisible}
+            onShowRunnerDock={() => setRunnerDockVisible(true)}
           />
         )}
 
@@ -783,6 +810,7 @@ export default function App() {
             currentTick={latestTick}
             direction={direction}
             history={tickHistory}
+            wsStatus={wsStatus}
           />
         )}
 
@@ -804,26 +832,42 @@ export default function App() {
         )}
       </main>
 
-      <RunnerDock
-        activeBot={activeBot}
-        isRunning={isRunning}
-        onToggleRun={handleToggleRun}
-        panelTab={runnerTab}
-        onSelectPanelTab={setRunnerTab}
-        drawerOpen={drawerOpen}
-        onToggleDrawer={setDrawerOpen}
-        stats={stats}
-        transactions={transactions}
-        journal={journal}
-        onClearJournal={handleClearJournal}
-        wsStatus={wsStatus}
-        latestTick={latestTick}
-        activeSymbol={activeSymbol}
-        direction={direction}
-        accountLabel={
-          account ? `${account.loginId} (${account.isVirtual ? 'DEMO' : 'REAL'})` : null
-        }
-      />
+      {runnerDockVisible && activeBot ? (
+        <RunnerDock
+          activeBot={activeBot}
+          isRunning={isRunning}
+          onToggleRun={handleToggleRun}
+          panelTab={runnerTab}
+          onSelectPanelTab={setRunnerTab}
+          drawerOpen={drawerOpen}
+          onToggleDrawer={setDrawerOpen}
+          stats={stats}
+          transactions={transactions}
+          journal={journal}
+          onClearJournal={handleClearJournal}
+          wsStatus={wsStatus}
+          latestTick={latestTick}
+          activeSymbol={activeSymbol}
+          direction={direction}
+          accountLabel={
+            account ? `${account.loginId} (${account.isVirtual ? 'DEMO' : 'REAL'})` : null
+          }
+          onHide={() => setRunnerDockVisible(false)}
+        />
+      ) : activeBot && runnerReady ? (
+        <button
+          type="button"
+          onClick={() => setRunnerDockVisible(true)}
+          className="fixed bottom-4 right-4 z-30 inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[#111a2a] border border-[#12c471]/60 text-[12.5px] font-semibold text-[#34d399] shadow-lg hover:bg-[#16253b] cursor-pointer"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isRunning ? 'bg-[#12c471] animate-pulse' : 'bg-[#64748b]'
+            }`}
+          />
+          <span>Show Run dock · {activeBot.code}</span>
+        </button>
+      ) : null}
 
       <AuthModal
         mode={authModalMode}

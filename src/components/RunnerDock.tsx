@@ -1,4 +1,4 @@
-import { ChevronDown, Play, Square, Trash2 } from 'lucide-react';
+import { ChevronDown, Play, Square, Trash2, X } from 'lucide-react';
 import {
   BotSlot,
   DerivConnectionStatus,
@@ -26,6 +26,7 @@ interface RunnerDockProps {
   activeSymbol: string;
   direction: 'up' | 'down' | 'flat';
   accountLabel: string | null;
+  onHide?: () => void;
 }
 
 export function RunnerDock({
@@ -45,6 +46,7 @@ export function RunnerDock({
   activeSymbol,
   direction,
   accountLabel,
+  onHide,
 }: RunnerDockProps) {
   const handleTabClick = (tab: RunnerPanelTab) => {
     onSelectPanelTab(tab);
@@ -406,6 +408,18 @@ export function RunnerDock({
               className="col-span-2 sm:col-span-1"
             />
           </div>
+
+          {onHide && (
+            <button
+              type="button"
+              onClick={onHide}
+              title="Hide Run dock"
+              aria-label="Hide Run dock"
+              className="self-end xl:self-center inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#101827] border border-[#1f2c42] text-slate-400 hover:text-slate-100 hover:border-[#30425f] transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </>

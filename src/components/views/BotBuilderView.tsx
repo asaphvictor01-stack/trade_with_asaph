@@ -12,6 +12,8 @@ interface BotBuilderViewProps {
   activeSymbol: string;
   onSelectSymbol: (symbol: string) => void;
   currentTick: DerivTick | null;
+  isRunnerReady?: boolean;
+  onOpenDCircles?: () => void;
 }
 
 const BUILDER_STEPS = [
@@ -37,6 +39,8 @@ export function BotBuilderView({
   activeSymbol,
   onSelectSymbol,
   currentTick,
+  isRunnerReady = false,
+  onOpenDCircles,
 }: BotBuilderViewProps) {
   const currentSlot = slots.find((s) => s.id === activeBotId) ?? slots[0];
   const [title, setTitle] = useState(currentSlot.title);
@@ -89,8 +93,8 @@ export function BotBuilderView({
             Bot Builder
           </h1>
           <p className="text-[13.5px] sm:text-[14px] text-[#90a1b8] leading-relaxed">
-            Configure custom rules—market symbol, digit condition (Over / Under / Even / Odd),
-            stake, take profit, and stop loss—and save directly into a Free Bots custom slot.
+            Configure market symbol, digit condition (Over / Under / Even / Odd), stake, martingale,
+            take profit, and stop loss before revealing the Run dock.
           </p>
         </div>
 
@@ -123,11 +127,26 @@ export function BotBuilderView({
           <button
             type="button"
             onClick={handleLoadRunner}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#0f253b] border border-[#204c75] text-[#38bdf8] hover:bg-[#14324f] text-[12.5px] font-semibold cursor-pointer"
+            className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border text-[12.5px] font-semibold cursor-pointer transition-colors ${
+              isRunnerReady
+                ? 'bg-[#0d241c] border-[#12c471]/60 text-[#34d399] hover:bg-[#123328]'
+                : 'bg-[#0f253b] border-[#204c75] text-[#38bdf8] hover:bg-[#14324f]'
+            }`}
           >
             <Play className="w-3.5 h-3.5" />
-            <span>Load into runner</span>
+            <span>{isRunnerReady ? 'Ready (Show Run dock)' : 'Load into runner'}</span>
           </button>
+
+          {isRunnerReady && onOpenDCircles && (
+            <button
+              type="button"
+              onClick={onOpenDCircles}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#142033] border border-[#2c4060] text-slate-100 hover:bg-[#1b2b44] text-[12.5px] font-medium cursor-pointer"
+            >
+              <span>Analyze in DCircles</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           <button
             type="button"

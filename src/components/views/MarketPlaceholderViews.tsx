@@ -557,6 +557,9 @@ export function DCirclesView({
   history,
   wsStatus,
   direction = 'flat',
+  canShowRunnerDock = false,
+  runnerDockVisible = false,
+  onShowRunnerDock,
 }: {
   symbol: string;
   onSelectSymbol: (sym: string) => void;
@@ -564,58 +567,93 @@ export function DCirclesView({
   history: DerivTick[];
   wsStatus?: DerivConnectionStatus;
   direction?: TickDirection;
+  canShowRunnerDock?: boolean;
+  runnerDockVisible?: boolean;
+  onShowRunnerDock?: () => void;
 }) {
   const [windowSize, setWindowSize] = useState(100);
   const digits = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
   const circumference = 2 * Math.PI * 26;
 
-  const { counts, percentages, total, evenPct, oddPct, over4Pct, under5Pct, hotDigit, coldDigit } =
-    useMemo(() => {
-      const sample = history.slice(-windowSize);
-      const countArr = new Array<number>(10).fill(0);
-      let even = 0;
-      let over4 = 0;
+  const {
+    counts,
+    percentages,
+    total,
+    evenPct,
+    oddPct,
+    over4Pct,
+    under5Pct,
+    mostDigit,
+    secondMostDigit,
+    secondLeastDigit,
+    leastDigit,
+  } = useMemo(() => {
+    const sample = history.slice(-windowSize);
+    const countArr = new Array<number>(10).fill(0);
+    let even = 0;
+    let over4 = 0;
 
-      for (const tick of sample) {
-        countArr[tick.lastDigit] += 1;
-        if (tick.lastDigit % 2 === 0) even += 1;
-        if (tick.lastDigit > 4) over4 += 1;
-      }
+    for (const tick of sample) {
+      countArr[tick.lastDigit] += 1;
+      if (tick.lastDigit % 2 === 0) even += 1;
+      if (tick.lastDigit > 4) over4 += 1;
+    }
 
-      const len = sample.length;
-      const pctArr = countArr.map((c) => (len > 0 ? (c / len) * 100 : 0));
+    const len = sample.length;
+    const pctArr = countArr.map((c) => (len > 0 ? (c / len) * 100 : 0));
 
-      let hot = 0;
-      let cold = 0;
-      if (len > 0) {
-        for (let i = 1; i < 10; i++) {
-          if (countArr[i] > countArr[hot]) hot = i;
-          if (countArr[i] < countArr[cold]) cold = i;
-        }
-      }
+    let most: number | null = null;
+    let secondMost: number | null = null;
+    let secondLeast: number | null = null;
+    let least: number | null = null;
 
-      return {
-        counts: countArr,
-        percentages: pctArr,
-        total: len,
-        evenPct: len > 0 ? (even / len) * 100 : 0,
-        oddPct: len > 0 ? ((len - even) / len) * 100 : 0,
-        over4Pct: len > 0 ? (over4 / len) * 100 : 0,
-        under5Pct: len > 0 ? ((len - over4) / len) * 100 : 0,
-        hotDigit: len > 0 ? hot : null,
-        coldDigit: len > 0 ? cold : null,
-      };
-    }, [history, windowSize]);
+    if (len > 0) {
+      // Deterministic tie-breaking: higher count first, then lower digit index
+      const ranked = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].sort((a, b) => {
+        const diff = countArr[b] - countArr[a];
+        return diff !== 0 ? diff : a - b;
+      });
+      most = ranked[0];
+      secondMost = ranked[1];
+      secondLeast = ranked[8];
+      least = ranked[9];
+    }
+
+    return {
+      counts: countArr,
+      percentages: pctArr,
+      total: len,
+      evenPct: len > 0 ? (even / len) * 100 : 0,
+      oddPct: len > 0 ? ((len - even) / len) * 100 : 0,
+      over4Pct: len > 0 ? (over4 / len) * 100 : 0,
+      under5Pct: len > 0 ? ((len - over4) / len) * 100 : 0,
+      mostDigit: most,
+      secondMostDigit: secondMost,
+      secondLeastDigit: secondLeast,
+      leastDigit: least,
+    };
+  }, [history, windowSize]);
+
+  const getRank = (
+    digit: number
+  ): 'most' | 'second-most' | 'second-least' | 'least' | 'normal' => {
+    if (total === 0) return 'normal';
+    if (digit === mostDigit) return 'most';
+    if (digit === secondMostDigit) return 'second-most';
+    if (digit === secondLeastDigit) return 'second-least';
+    if (digit === leastDigit) return 'least';
+    return 'normal';
+  };
 
   const recentTwenty = history.slice(-20);
   const feedBadge =
     wsStatus === 'connected'
       ? { label: 'LIVE', dot: 'bg-[#12c471]', text: 'text-[#12c471]', border: 'border-[#12c471]/40 bg-[#0d241c]' }
       : wsStatus === 'connecting'
-        ? { label: 'CONNECTING', dot: 'bg-amber-400', text: 'text-amber-300', border: 'border-amber-400/40 bg-amber-950/30' }
+        ? { label: 'CONNECTING', dot: 'bg-amber-400 animate-pulse', text: 'text-amber-300', border: 'border-amber-400/40 bg-amber-950/30' }
         : wsStatus === 'error'
-          ? { label: 'ERROR', dot: 'bg-rose-400', text: 'text-rose-300', border: 'border-rose-400/40 bg-rose-950/30' }
-          : null;
+          ? { label: 'DISCONNECTED', dot: 'bg-rose-400', text: 'text-rose-300', border: 'border-rose-400/40 bg-rose-950/30' }
+          : { label: 'OFFLINE', dot: 'bg-slate-400', text: 'text-slate-300', border: 'border-slate-500/40 bg-slate-900/40' };
 
   const formattedTickTime = currentTick
     ? new Date(currentTick.timestamp * 1000).toLocaleTimeString([], {
@@ -626,23 +664,23 @@ export function DCirclesView({
     : null;
 
   return (
-    <section className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 pt-7 pb-10">
+    <section className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 pt-7 pb-10">
       <ViewHeader
         title="DCircles"
-        subtitle="Live last-digit frequency rings (0–9) updating with every incoming Deriv tick — no login required."
+        subtitle="Live last-digit frequency rings (0–9) calculated strictly from live Deriv WebSocket ticks — no simulated data."
         badge={`${symbol} · ${total}/${windowSize} TICKS`}
       />
 
-      <div className="mt-6 flex flex-wrap items-center gap-3">
+      <div className="mt-6 flex flex-wrap items-center gap-2.5 sm:gap-3">
         <SymbolSelect value={symbol} onChange={onSelectSymbol} />
 
-        <div className="flex items-center gap-1.5 p-1 rounded-lg bg-[#0c1321] border border-[#1e2a40] w-fit">
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0c1321] border border-[#1e2a40] w-fit">
           {[25, 50, 100].map((size) => (
             <button
               key={size}
               type="button"
               onClick={() => setWindowSize(size)}
-              className={`px-3.5 py-1.5 rounded-md font-mono text-[12px] font-medium cursor-pointer transition-colors ${
+              className={`px-2.5 sm:px-3.5 py-1.5 rounded-md font-mono text-[11.5px] sm:text-[12px] font-medium cursor-pointer transition-colors ${
                 windowSize === size
                   ? 'bg-[#1b273b] text-slate-50'
                   : 'text-[#8ea0b8] hover:text-slate-100'
@@ -653,17 +691,25 @@ export function DCirclesView({
           ))}
         </div>
 
-        {feedBadge && (
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-mono text-[11px] font-semibold tracking-wide ${feedBadge.border} ${feedBadge.text}`}
+        <span
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-mono text-[11px] font-semibold tracking-wide ${feedBadge.border} ${feedBadge.text}`}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${feedBadge.dot}`} />
+          {feedBadge.label}
+        </span>
+
+        {canShowRunnerDock && !runnerDockVisible && onShowRunnerDock && (
+          <button
+            type="button"
+            onClick={onShowRunnerDock}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#0d241c] border border-[#12c471]/50 text-[#34d399] hover:bg-[#123328] text-[12px] font-semibold cursor-pointer"
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${feedBadge.dot}`} />
-            {feedBadge.label}
-          </span>
+            <span>Show Run dock</span>
+          </button>
         )}
 
-        <div className="ml-auto flex flex-wrap items-center gap-2.5 text-[12px] font-mono tabular-nums">
-          <span className="text-slate-400">Latest Price:</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-[12px] font-mono tabular-nums">
+          <span className="text-slate-400">Latest:</span>
           <span
             className={`inline-flex items-center gap-1 font-bold ${
               direction === 'up'
@@ -688,36 +734,100 @@ export function DCirclesView({
         </div>
       </div>
 
-      <div className="mt-6 rounded-[14px] bg-[#111a2a] border border-[#1f2c42] p-6">
-        <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-4">
+      <div className="mt-6 rounded-[14px] bg-[#111a2a] border border-[#1f2c42] p-3 sm:p-6">
+        {(wsStatus === 'error' || wsStatus === 'disconnected' || total === 0) && (
+          <div className="mb-4 rounded-lg bg-[#0b1220] border border-[#1f2c42] px-3.5 py-2.5 text-[12.5px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {wsStatus === 'error'
+                ? `Disconnected from Deriv WebSocket. No simulated data is displayed for ${symbol}.`
+                : wsStatus === 'disconnected'
+                  ? `Live tick feed is offline for ${symbol}. Reconnect to view real digit frequencies.`
+                  : `Waiting for live Deriv WebSocket ticks for ${getSymbolLabel(symbol)}...`}
+            </span>
+            <span className="font-mono text-[11px] text-slate-500">Live data only</span>
+          </div>
+        )}
+
+        {/* Fixed 5x2 grid: Row 1 (0-4), Row 2 (5-9) across mobile and desktop */}
+        <div className="grid grid-cols-5 gap-1.5 sm:gap-3.5 md:gap-5">
           {digits.map((digit) => {
             const pct = percentages[digit];
             const isLatest = currentTick?.lastDigit === digit;
-            const isHot = hotDigit === digit;
-            const isCold = coldDigit === digit && counts[digit] < counts[hotDigit ?? 0];
-            const strokeColor = isLatest
-              ? '#ff6b1a'
-              : isHot
+            const rank = getRank(digit);
+
+            const strokeColor =
+              rank === 'most'
                 ? '#12c471'
-                : isCold
-                  ? '#f43f5e'
-                  : '#38bdf8';
+                : rank === 'second-most'
+                  ? '#3b82f6'
+                  : rank === 'second-least'
+                    ? '#facc15'
+                    : rank === 'least'
+                      ? '#f43f5e'
+                      : '#475569';
+
+            const bgFill =
+              rank === 'most'
+                ? '#0b1e16'
+                : rank === 'second-most'
+                  ? '#0c1a30'
+                  : rank === 'second-least'
+                    ? '#211c09'
+                    : rank === 'least'
+                      ? '#241016'
+                      : '#0b1220';
+
+            const digitTextClass =
+              rank === 'most'
+                ? 'text-[#34d399]'
+                : rank === 'second-most'
+                  ? 'text-[#60a5fa]'
+                  : rank === 'second-least'
+                    ? 'text-[#fde047]'
+                    : rank === 'least'
+                      ? 'text-[#fb7185]'
+                      : 'text-slate-100';
+
+            const rankLabel =
+              rank === 'most'
+                ? '1st'
+                : rank === 'second-most'
+                  ? '2nd'
+                  : rank === 'second-least'
+                    ? '9th'
+                    : rank === 'least'
+                      ? '10th'
+                      : null;
+
+            const rankBadgeClass =
+              rank === 'most'
+                ? 'text-[#34d399]'
+                : rank === 'second-most'
+                  ? 'text-[#60a5fa]'
+                  : rank === 'second-least'
+                    ? 'text-[#fde047]'
+                    : rank === 'least'
+                      ? 'text-[#fb7185]'
+                      : '';
 
             // Scale ring visually so 25% fills the full circle nicely
             const visualRatio = Math.min(1, pct / 25);
             const dashOffset = circumference * (1 - visualRatio);
 
             return (
-              <div key={digit} className="flex flex-col items-center gap-2">
-                <div className="relative w-16 h-16">
+              <div key={digit} className="flex flex-col items-center gap-1 sm:gap-2 min-w-0">
+                <div
+                  className={`relative w-12 h-12 sm:w-16 sm:h-16 md:w-[74px] md:h-[74px] rounded-full transition-shadow ${
+                    isLatest ? 'ring-2 ring-[#ff6b1a] ring-offset-2 ring-offset-[#111a2a]' : ''
+                  }`}
+                >
                   <svg viewBox="0 0 64 64" className="w-full h-full -rotate-90">
                     <circle
                       cx="32"
                       cy="32"
                       r="26"
-                      fill={isLatest ? '#21150f' : '#0b1220'}
-                      stroke={isLatest ? '#ff6b1a' : '#22314a'}
-                      strokeOpacity={isLatest ? 0.5 : 1}
+                      fill={bgFill}
+                      stroke="#1f2c42"
                       strokeWidth="4"
                     />
                     <circle
@@ -726,7 +836,7 @@ export function DCirclesView({
                       r="26"
                       fill="none"
                       stroke={strokeColor}
-                      strokeWidth="4.5"
+                      strokeWidth="5"
                       strokeDasharray={circumference}
                       strokeDashoffset={total > 0 ? dashOffset : circumference}
                       strokeLinecap="round"
@@ -734,24 +844,58 @@ export function DCirclesView({
                     />
                   </svg>
                   <span
-                    className={`absolute inset-0 flex items-center justify-center font-mono text-[16px] font-bold tabular-nums ${
-                      isLatest ? 'text-[#ff8b4d]' : 'text-slate-100'
-                    }`}
+                    className={`absolute inset-0 flex items-center justify-center font-mono text-[13px] sm:text-[16px] md:text-[18px] font-bold tabular-nums ${digitTextClass}`}
                   >
                     {digit}
                   </span>
+                  {isLatest && (
+                    <span
+                      title="Latest tick digit"
+                      className="absolute -bottom-0.5 -right-0.5 w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full bg-[#ff6b1a] border-2 border-[#111a2a]"
+                    />
+                  )}
                 </div>
-                <div className="text-center">
-                  <span className="block font-mono text-[11.5px] font-semibold text-slate-200 tabular-nums">
+
+                <div className="text-center leading-tight">
+                  <span className="block font-mono text-[10px] sm:text-[12px] font-semibold text-slate-200 tabular-nums">
                     {total > 0 ? `${pct.toFixed(1)}%` : '--.-%'}
                   </span>
-                  <span className="block font-mono text-[10px] text-slate-500 tabular-nums">
-                    {counts[digit]} hits
+                  <span className="block font-mono text-[9px] sm:text-[10px] text-slate-500 tabular-nums">
+                    {counts[digit]} hit{counts[digit] === 1 ? '' : 's'}
+                    {rankLabel ? (
+                      <span className={`hidden sm:inline ml-1 font-semibold ${rankBadgeClass}`}>
+                        · {rankLabel}
+                      </span>
+                    ) : null}
                   </span>
                 </div>
               </div>
             );
           })}
+        </div>
+
+        {/* Highlight Legend */}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-slate-300">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#12c471]" />
+            Most
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6]" />
+            2nd Most
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#facc15]" />
+            2nd Least
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#f43f5e]" />
+            Least
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full border-2 border-[#ff6b1a] bg-transparent" />
+            Latest Tick
+          </span>
         </div>
 
         <div className="mt-6 pt-5 border-t border-[#1c283d]">
@@ -760,32 +904,35 @@ export function DCirclesView({
               Last 20 Digits Stream
             </h2>
             <span className="text-[11px] font-mono text-slate-400">
-              Orange: latest · Green: hot · Rose: cold
+              Live Deriv ticks only
             </span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {recentTwenty.length === 0 ? (
               <span className="text-[12.5px] text-slate-500">
-                Connecting to live Deriv ticks for {getSymbolLabel(symbol)}...
+                {wsStatus === 'error' || wsStatus === 'disconnected'
+                  ? `Waiting for Deriv WebSocket connection for ${getSymbolLabel(symbol)}...`
+                  : `Connecting to live Deriv ticks for ${getSymbolLabel(symbol)}...`}
               </span>
             ) : (
               recentTwenty.map((tick, idx, arr) => {
                 const isLatest = idx === arr.length - 1;
-                const isHot = hotDigit === tick.lastDigit;
-                const isCold =
-                  coldDigit === tick.lastDigit &&
-                  counts[tick.lastDigit] < counts[hotDigit ?? 0];
+                const rank = getRank(tick.lastDigit);
+                const rankStyle =
+                  rank === 'most'
+                    ? 'bg-[#0d241c] border-[#12c471]/70 text-[#34d399]'
+                    : rank === 'second-most'
+                      ? 'bg-[#0c1d38] border-[#3b82f6]/70 text-[#60a5fa]'
+                      : rank === 'second-least'
+                        ? 'bg-[#262009] border-[#facc15]/70 text-[#fde047]'
+                        : rank === 'least'
+                          ? 'bg-rose-950/40 border-rose-500/70 text-rose-300'
+                          : 'bg-[#0b1220] border-[#1f2c42] text-slate-200';
                 return (
                   <span
                     key={`${tick.timestamp}-${idx}`}
-                    className={`w-8 h-8 rounded-lg font-mono text-[13px] font-bold flex items-center justify-center border tabular-nums ${
-                      isLatest
-                        ? 'bg-[#2a1911] border-[#ff6b1a] text-[#ff8b4d] ring-2 ring-slate-100'
-                        : isHot
-                          ? 'bg-[#0d241c] border-[#12c471]/60 text-[#34d399]'
-                          : isCold
-                            ? 'bg-rose-950/40 border-rose-500/50 text-rose-300'
-                            : 'bg-[#0b1220] border-[#1f2c42] text-slate-200'
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg font-mono text-[12px] sm:text-[13px] font-bold flex items-center justify-center border tabular-nums ${rankStyle} ${
+                      isLatest ? 'ring-2 ring-[#ff6b1a]' : ''
                     }`}
                   >
                     {tick.lastDigit}
@@ -796,7 +943,7 @@ export function DCirclesView({
           </div>
         </div>
 
-        <div className="mt-6 pt-5 border-t border-[#1c283d] grid grid-cols-1 sm:grid-cols-3 gap-4 text-[13px]">
+        <div className="mt-6 pt-5 border-t border-[#1c283d] grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-[13px]">
           <div className="rounded-lg bg-[#0b1220] border border-[#1f2c42] px-4 py-3 flex items-center justify-between">
             <span className="text-slate-400">Even / Odd Split</span>
             <span className="font-mono text-slate-200 tabular-nums">
@@ -955,12 +1102,14 @@ export function ChartsView({
   currentTick,
   direction,
   history,
+  wsStatus,
 }: {
   symbol: string;
   onSelectSymbol: (sym: string) => void;
   currentTick: DerivTick | null;
   direction: TickDirection;
   history: DerivTick[];
+  wsStatus?: DerivConnectionStatus;
 }) {
   const [windowSize, setWindowSize] = useState(50);
   const [showDots, setShowDots] = useState(true);
@@ -1070,8 +1219,17 @@ export function ChartsView({
 
         <div className="bg-[#0a101d] p-4 sm:p-5">
           {!chartData ? (
-            <div className="h-[300px] flex items-center justify-center text-[13px] text-slate-400">
-              Waiting for live {symbol} ticks from Deriv WebSocket...
+            <div className="h-[300px] flex flex-col items-center justify-center gap-1.5 text-center px-4">
+              <p className="text-[13.5px] font-medium text-slate-300">
+                {wsStatus === 'error'
+                  ? `Disconnected from Deriv WebSocket for ${symbol}.`
+                  : wsStatus === 'disconnected'
+                    ? `Live chart feed is offline for ${symbol}.`
+                    : `Waiting for live ${symbol} ticks from Deriv WebSocket...`}
+              </p>
+              <p className="text-[12px] text-slate-500">
+                Only live Deriv tick data is plotted — no simulated prices are used.
+              </p>
             </div>
           ) : (
             <div className="relative">
