@@ -17,7 +17,7 @@ import {
 } from './components/views/MarketPlaceholderViews';
 import { PremiumBotsView } from './components/views/PremiumBotsView';
 import { RiskCalculatorView } from './components/views/RiskCalculatorView';
-import { INITIAL_BOT_SLOTS } from './data/botSlots';
+import { DEFAULT_BOT_CONFIG, INITIAL_BOT_SLOTS } from './data/botSlots';
 import { useDerivTicks } from './hooks/useDerivTicks';
 import { derivApi } from './services/derivApi';
 import {
@@ -29,6 +29,7 @@ import {
   DerivBuyResult,
   DerivContractSettlement,
   DerivDigitContractType,
+  DerivOAuthSession,
   JournalEntry,
   NavTabId,
   RunnerPanelTab,
@@ -37,7 +38,9 @@ import {
 } from './types/trading';
 
 const SESSION_TOKEN_KEY = 'deriv_session_token';
-const SAVED_SLOTS_KEY = 'trade_with_asaph_bot_slots_v1';
+const SESSION_ACCOUNTS_KEY = 'deriv_oauth_accounts';
+const SAVED_SLOTS_KEY = 'trade_with_asaph_bot_settings_v3';
+const LEGACY_KEYS = ['trade_with_asaph_bot_slots_v1', 'trade_with_asaph_bot_slots_v2'];
 const SAVED_PREFS_KEY = 'trade_with_asaph_ui_prefs_v1';
 const TRADE_COOLDOWN_MS = 3500;
 const VALID_CONDITIONS: BotCondition[] = ['OVER', 'UNDER', 'EVEN', 'ODD'];
@@ -101,10 +104,20 @@ function sanitizeBotConfig(raw: unknown, fallback: BotConfig): BotConfig {
     typeof obj.barrier === 'number' && Number.isFinite(obj.barrier)
       ? Math.min(9, Math.max(0, Math.floor(obj.barrier)))
       : fallback.barrier;
+  const martingaleEnabled =
+    typeof obj.martingaleEnabled === 'boolean'
+      ? obj.martingaleEnabled
+      : fallback.martingaleEnabled;
   const martingale =
     typeof obj.martingale === 'number' && Number.isFinite(obj.martingale) && obj.martingale >= 1
       ? obj.martingale
       : fallback.martingale;
+  const maxMartingaleSteps =
+    typeof obj.maxMartingaleSteps === 'number' &&
+    Number.isFinite(obj.maxMartingaleSteps) &&
+    obj.maxMartingaleSteps >= 1
+      ? Math.min(20, Math.floor(obj.maxMartingaleSteps))
+      : fallback.maxMartingaleSteps;
   const takeProfit =
     typeof obj.takeProfit === 'number' && Number.isFinite(obj.takeProfit) && obj.takeProfit >= 0
       ? obj.takeProfit
@@ -121,7 +134,9 @@ function sanitizeBotConfig(raw: unknown, fallback: BotConfig): BotConfig {
     duration,
     durationUnit,
     barrier,
+    martingaleEnabled,
     martingale,
+    maxMartingaleSteps,
     takeProfit,
     stopLoss,
   };
@@ -129,25 +144,33 @@ function sanitizeBotConfig(raw: unknown, fallback: BotConfig): BotConfig {
 
 function loadInitialSlots(): BotSlot[] {
   try {
+    for (const key of LEGACY_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+    if (INITIAL_BOT_SLOTS.length === 0) {
+      return [];
+    }
     const raw = window.localStorage.getItem(SAVED_SLOTS_KEY);
     if (!raw) return INITIAL_BOT_SLOTS;
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_BOT_SLOTS;
+
+    // Strictly driven by INITIAL_BOT_SLOTS — only apply saved parameter edits to matching IDs
     return INITIAL_BOT_SLOTS.map((base) => {
-      const match = parsed.find(
+      const saved = parsed.find(
         (item): item is Partial<BotSlot> =>
           Boolean(item && typeof item === 'object' && (item as BotSlot).id === base.id)
       );
-      if (!match) return base;
+      if (!saved) return base;
       return {
         ...base,
         title:
-          typeof match.title === 'string' && match.title.trim().length > 0
-            ? match.title.trim()
+          typeof saved.title === 'string' && saved.title.trim().length > 0
+            ? saved.title.trim()
             : base.title,
         description:
-          typeof match.description === 'string' ? match.description : base.description,
-        config: sanitizeBotConfig(match.config, base.config),
+          typeof saved.description === 'string' ? saved.description : base.description,
+        config: sanitizeBotConfig(saved.config, base.config),
       };
     });
   } catch {
@@ -189,6 +212,7 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>(null);
 
   const [account, setAccount] = useState<DerivAccount | null>(null);
+  const [oauthAccounts, setOauthAccounts] = useState<DerivOAuthSession[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [stats, setStats] = useState<SessionStats>({
     totalStake: 0,
@@ -231,6 +255,9 @@ export default function App() {
   const lastTradeAtRef = useRef(0);
   const lastEvaluatedTickKeyRef = useRef<string | null>(null);
   const settledIdsRef = useRef<Set<number>>(new Set());
+  const automatedContractIdsRef = useRef<Set<number>>(new Set());
+  const currentStakeRef = useRef<number>(DEFAULT_BOT_CONFIG.stake);
+  const martingaleStepRef = useRef<number>(0);
   const activeBotRef = useRef<BotSlot | null>(null);
   const statsRef = useRef<SessionStats>(stats);
 
@@ -279,12 +306,22 @@ export default function App() {
     [addJournalEntry]
   );
 
+  const handleSwitchAccount = useCallback(
+    async (session: DerivOAuthSession) => {
+      setIsRunning(false);
+      await handleAuthorizeToken(session.token);
+    },
+    [handleAuthorizeToken]
+  );
+
   const handleDisconnectAccount = useCallback(async () => {
     setIsRunning(false);
     await derivApi.logoutAccount();
     setAccount(null);
+    setOauthAccounts([]);
     try {
       window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      window.sessionStorage.removeItem(SESSION_ACCOUNTS_KEY);
     } catch {
       // Ignore sessionStorage restrictions
     }
@@ -343,6 +380,41 @@ export default function App() {
             : tx
         )
       );
+
+      const isAutomated = automatedContractIdsRef.current.delete(update.contractId);
+      const activeSnapshot = activeBotRef.current;
+
+      if (isAutomated && activeSnapshot) {
+        if (won) {
+          martingaleStepRef.current = 0;
+          currentStakeRef.current = activeSnapshot.config.stake;
+        } else if (
+          activeSnapshot.config.martingaleEnabled &&
+          activeSnapshot.config.martingale > 1
+        ) {
+          const nextStep = martingaleStepRef.current + 1;
+          if (nextStep < activeSnapshot.config.maxMartingaleSteps) {
+            martingaleStepRef.current = nextStep;
+            currentStakeRef.current = Number(
+              (currentStakeRef.current * activeSnapshot.config.martingale).toFixed(2)
+            );
+            addJournalEntry(
+              `Martingale step ${nextStep + 1}/${activeSnapshot.config.maxMartingaleSteps}: next stake set to ${currentStakeRef.current.toFixed(2)}.`,
+              'info'
+            );
+          } else {
+            martingaleStepRef.current = 0;
+            currentStakeRef.current = activeSnapshot.config.stake;
+            addJournalEntry(
+              `Max martingale steps (${activeSnapshot.config.maxMartingaleSteps}) reached. Stake reset to ${currentStakeRef.current.toFixed(2)}.`,
+              'warning'
+            );
+          }
+        } else {
+          martingaleStepRef.current = 0;
+          currentStakeRef.current = activeSnapshot.config.stake;
+        }
+      }
 
       setStats((prev) => {
         const nextProfitLoss = prev.totalProfitLoss + netProfit;
@@ -412,10 +484,40 @@ export default function App() {
     });
 
     const params = new URLSearchParams(window.location.search);
-    const oauthToken = params.get('token1');
-    if (oauthToken) {
-      window.history.replaceState({}, document.title, window.location.pathname);
-      void handleAuthorizeToken(oauthToken).catch((err) => {
+    const parsedOAuthAccounts: DerivOAuthSession[] = [];
+    for (let i = 1; i <= 12; i++) {
+      const tokenVal = params.get(`token${i}`);
+      const acctVal = params.get(`acct${i}`);
+      if (!tokenVal || !acctVal) continue;
+      const curVal = params.get(`cur${i}`) || 'USD';
+      parsedOAuthAccounts.push({
+        loginId: acctVal.trim(),
+        token: tokenVal.trim(),
+        currency: curVal.trim().toUpperCase(),
+        isVirtual: acctVal.trim().toUpperCase().startsWith('VRT'),
+      });
+    }
+
+    const fallbackToken = params.get('token1');
+    if (parsedOAuthAccounts.length > 0 || fallbackToken) {
+      window.history.replaceState(
+        {},
+        document.title,
+        `${window.location.pathname}${window.location.hash}`
+      );
+      if (parsedOAuthAccounts.length > 0) {
+        setOauthAccounts(parsedOAuthAccounts);
+        try {
+          window.sessionStorage.setItem(
+            SESSION_ACCOUNTS_KEY,
+            JSON.stringify(parsedOAuthAccounts)
+          );
+        } catch {
+          // Ignore sessionStorage restrictions
+        }
+      }
+      const primaryToken = parsedOAuthAccounts[0]?.token ?? fallbackToken!;
+      void handleAuthorizeToken(primaryToken).catch((err) => {
         addJournalEntry(
           err instanceof Error ? err.message : 'OAuth token authorization failed.',
           'warning'
@@ -423,6 +525,22 @@ export default function App() {
       });
     } else {
       try {
+        const storedAccountsRaw = window.sessionStorage.getItem(SESSION_ACCOUNTS_KEY);
+        if (storedAccountsRaw) {
+          const parsed = JSON.parse(storedAccountsRaw) as unknown;
+          if (Array.isArray(parsed)) {
+            const valid = parsed.filter(
+              (item): item is DerivOAuthSession =>
+                Boolean(
+                  item &&
+                    typeof item === 'object' &&
+                    typeof (item as DerivOAuthSession).loginId === 'string' &&
+                    typeof (item as DerivOAuthSession).token === 'string'
+                )
+            );
+            setOauthAccounts(valid);
+          }
+        }
         const storedToken = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
         if (storedToken) {
           void derivApi
@@ -430,6 +548,8 @@ export default function App() {
             .then((authorized) => setAccount(authorized))
             .catch(() => {
               window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+              window.sessionStorage.removeItem(SESSION_ACCOUNTS_KEY);
+              setOauthAccounts([]);
             });
         }
       } catch {
@@ -502,10 +622,11 @@ export default function App() {
           'info'
         );
 
+        const tradeStake = Math.max(0.35, Number(currentStakeRef.current.toFixed(2)));
         const quote = await derivApi.getProposal({
           symbol: activeBot.config.market,
           contractType,
-          amount: activeBot.config.stake,
+          amount: tradeStake,
           duration: activeBot.config.durationUnit === 'ticks' ? activeBot.config.duration : 1,
           barrier: activeBot.config.barrier,
           currency: account.currency,
@@ -516,6 +637,7 @@ export default function App() {
           maxPrice: quote.askPrice,
         });
 
+        automatedContractIdsRef.current.add(receipt.contractId);
         handleTradeExecuted(receipt, contractType, activeBot.config.market);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Automated trade failed.';
@@ -644,10 +766,12 @@ export default function App() {
       setActiveBotId(slotId);
       setActiveSymbol(config.market);
       setIsRunning(false);
+      martingaleStepRef.current = 0;
+      currentStakeRef.current = config.stake;
       setRunnerReady(true);
       setRunnerDockVisible(true);
       addJournalEntry(
-        `Loaded ${title} into runner (${config.market} · ${config.condition} · stake ${config.stake.toFixed(2)}). Run dock is ready.`,
+        `Loaded ${title} into runner (${config.market} · ${config.condition} · stake ${config.stake.toFixed(2)} · martingale ${config.martingaleEnabled ? `ON ×${config.martingale.toFixed(1)}` : 'OFF'}). Run dock is ready.`,
         'action'
       );
     },
@@ -699,9 +823,11 @@ export default function App() {
     }
 
     lastEvaluatedTickKeyRef.current = null;
+    martingaleStepRef.current = 0;
+    currentStakeRef.current = activeBot.config.stake;
     setIsRunning(true);
     addJournalEntry(
-      `Bot started for ${activeBot.title} (${activeBot.code}) on ${activeBot.config.market} · ${activeBot.config.condition}${activeBot.config.condition === 'OVER' || activeBot.config.condition === 'UNDER' ? ` ${activeBot.config.barrier}` : ''} · Stake ${activeBot.config.stake.toFixed(2)} (${account.isVirtual ? 'DEMO' : 'REAL'}).`,
+      `Bot started for ${activeBot.title} (${activeBot.code}) on ${activeBot.config.market} · ${activeBot.config.condition}${activeBot.config.condition === 'OVER' || activeBot.config.condition === 'UNDER' ? ` ${activeBot.config.barrier}` : ''} · Stake ${activeBot.config.stake.toFixed(2)} · Martingale ${activeBot.config.martingaleEnabled ? `ON ×${activeBot.config.martingale.toFixed(1)}` : 'OFF'} (${account.isVirtual ? 'DEMO' : 'REAL'}).`,
       'action'
     );
   }, [isRunning, activeBot, account, activeSymbol, setActiveSymbol, addJournalEntry]);
@@ -772,6 +898,7 @@ export default function App() {
             currentTick={latestTick}
             isRunnerReady={runnerReady}
             onOpenDCircles={() => handleSelectTab('dcircles')}
+            onOpenFreeBots={() => handleSelectTab('free-bots')}
           />
         )}
 
@@ -874,6 +1001,8 @@ export default function App() {
         onClose={() => setAuthModalMode(null)}
         wsStatus={wsStatus}
         account={account}
+        oauthAccounts={oauthAccounts}
+        onSwitchAccount={handleSwitchAccount}
         onAuthorizeToken={handleAuthorizeToken}
         onDisconnectAccount={handleDisconnectAccount}
         onLogEvent={addJournalEntry}

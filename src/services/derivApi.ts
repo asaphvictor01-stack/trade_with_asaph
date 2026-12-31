@@ -8,18 +8,13 @@ import {
   DerivTick,
 } from '../types/trading';
 
-export const DERIV_APP_ID = '1089';
+export const DERIV_APP_ID = '35nQCCIfUAmvhD7gGTFaw';
 export const DERIV_WS_URL = `wss://ws.derivws.com/websockets/v3?app_id=${DERIV_APP_ID}`;
+export const DERIV_OAUTH_REDIRECT_URI =
+  'https://asaphvictor01-stack.github.io/trade_with_asaph/';
 
 export function getDerivOAuthUrl(): string {
-  const origin =
-    typeof window !== 'undefined' &&
-    window.location &&
-    typeof window.location.origin === 'string' &&
-    window.location.origin !== 'null'
-      ? window.location.origin
-      : 'http://localhost';
-  return `https://oauth.deriv.com/oauth2/authorize?app_id=${DERIV_APP_ID}&redirect_uri=${encodeURIComponent(origin)}`;
+  return `https://oauth.deriv.com/oauth2/authorize?app_id=${DERIV_APP_ID}&l=en&brand=deriv&redirect_uri=${encodeURIComponent(DERIV_OAUTH_REDIRECT_URI)}`;
 }
 
 export const DERIV_OAUTH_URL = getDerivOAuthUrl();

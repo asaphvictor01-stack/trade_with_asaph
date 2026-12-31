@@ -29,7 +29,9 @@ export interface BotConfig {
   duration: number;
   durationUnit: 'ticks' | 'minutes';
   barrier: number;
+  martingaleEnabled: boolean;
   martingale: number;
+  maxMartingaleSteps: number;
   takeProfit: number;
   stopLoss: number;
 }
@@ -119,6 +121,13 @@ export interface DerivAccount {
   balance: number;
   isVirtual: boolean;
   fullName?: string;
+}
+
+export interface DerivOAuthSession {
+  loginId: string;
+  token: string;
+  currency: string;
+  isVirtual: boolean;
 }
 
 export type DerivDigitContractType =

@@ -15,6 +15,7 @@ import {
   AuthModalMode,
   DerivAccount,
   DerivConnectionStatus,
+  DerivOAuthSession,
 } from '../types/trading';
 
 interface AuthModalProps {
@@ -22,6 +23,8 @@ interface AuthModalProps {
   onClose: () => void;
   wsStatus: DerivConnectionStatus;
   account: DerivAccount | null;
+  oauthAccounts?: DerivOAuthSession[];
+  onSwitchAccount?: (session: DerivOAuthSession) => Promise<void>;
   onAuthorizeToken: (token: string) => Promise<void>;
   onDisconnectAccount: () => Promise<void>;
   onLogEvent: (message: string, level?: 'info' | 'warning' | 'action') => void;
@@ -32,6 +35,8 @@ export function AuthModal({
   onClose,
   wsStatus,
   account,
+  oauthAccounts = [],
+  onSwitchAccount,
   onAuthorizeToken,
   onDisconnectAccount,
   onLogEvent,
@@ -220,6 +225,63 @@ export function AuthModal({
                   </div>
                 </div>
 
+                {oauthAccounts.length > 1 && onSwitchAccount && (
+                  <div className="space-y-1.5">
+                    <span className="block text-[11.5px] font-medium text-slate-400">
+                      Switch authorized Deriv account
+                    </span>
+                    <div className="grid grid-cols-1 gap-2">
+                      {oauthAccounts.map((item) => {
+                        const isCurrent = item.loginId === account.loginId;
+                        return (
+                          <button
+                            key={item.loginId}
+                            type="button"
+                            disabled={submitting || isCurrent}
+                            onClick={async () => {
+                              setSubmitting(true);
+                              setError(null);
+                              try {
+                                await onSwitchAccount(item);
+                                setFeedback(`Switched to ${item.loginId} (${item.isVirtual ? 'DEMO' : 'REAL'}).`);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Failed to switch account.');
+                              } finally {
+                                setSubmitting(false);
+                              }
+                            }}
+                            className={`w-full px-3 py-2 rounded-lg border flex items-center justify-between text-[12px] font-mono transition-colors cursor-pointer disabled:cursor-default ${
+                              isCurrent
+                                ? 'bg-[#132638] border-[#38bdf8]/70 text-slate-100'
+                                : 'bg-[#0b1220] border-[#1f2c42] text-slate-300 hover:border-[#304566]'
+                            }`}
+                          >
+                            <span>{item.loginId}</span>
+                            <span className="inline-flex items-center gap-2">
+                              <span className="text-slate-400">{item.currency}</span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                  item.isVirtual
+                                    ? 'bg-sky-500/20 text-[#38bdf8]'
+                                    : 'bg-emerald-500/20 text-[#34d399]'
+                                }`}
+                              >
+                                {item.isVirtual ? 'DEMO' : 'REAL'}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {error && (
+                  <p className="text-[12px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+                    {error}
+                  </p>
+                )}
+
                 {feedback && (
                   <p className="text-[12px] text-[#34d399] bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2">
                     {feedback}
@@ -388,6 +450,25 @@ export function AuthModal({
                 {isLogin ? 'Log in' : 'Sign up'}
               </button>
             </div>
+
+            <div className="flex items-center gap-3 text-[11px] text-slate-500 pt-1">
+              <div className="h-px flex-1 bg-[#1e2a3f]" />
+              <span>OR DERIV ACCOUNT</span>
+              <div className="h-px flex-1 bg-[#1e2a3f]" />
+            </div>
+
+            <a
+              href={getDerivOAuthUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() =>
+                onLogEvent('Opened Deriv OAuth sign-in page in a new tab.', 'action')
+              }
+              className="w-full h-10 rounded-lg bg-[#0f253b] hover:bg-[#153452] border border-[#204c75] text-[#5db8f5] text-[13px] font-bold inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <span>Continue with Deriv OAuth</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
           </form>
         )}
       </div>
